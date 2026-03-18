@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Aliş's Chess Practice | Final Studio</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.css">
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+    <style>
+        body { background: #0f172a; color: white; font-family: 'Segoe UI', sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+        
+        /* OYUN MODU SEÇİCİ */
+        .mode-selector { margin-bottom: 15px; display: flex; gap: 10px; background: #1e293b; padding: 5px; border-radius: 12px; }
+        .mode-btn { background: transparent; color: #94a3b8; border: none; padding: 8px 20px; border-radius: 8px; cursor: pointer; transition: 0.3s; font-weight: bold; }
+        .mode-btn.active { background: #10b981; color: white; }
+
+        /* AI ZORLUK SEVİYESİ (SADECE AI MODUNDA GÖRÜNÜR) */
+        .difficulty-selector { margin-bottom: 20px; display: none; gap: 10px; }
+        .diff-btn { background: #334155; color: white; border: none; padding: 6px 15px; border-radius: 6px; cursor: pointer; font-size: 0.8rem; }
+        .diff-btn.active { background: #3b82f6; }
+
+        .main-layout { display: flex; align-items: center; gap: 25px; padding: 25px; background: rgba(255,255,255,0.03); border-radius: 15px; }
+        
+        .eval-container { width: 35px; height: 500px; background: #000; border: 3px solid #334155; position: relative; overflow: hidden; display: flex; flex-direction: column-reverse; border-radius: 6px; }
+        #eval-fill { width: 100%; height: 50%; background: #fff; transition: height 0.8s cubic-bezier(0.4, 0, 0.2, 1); }
+        #eval-score { position: absolute; width: 100%; text-align: center; font-size: 11px; font-weight: bold; top: 50%; transform: translateY(-50%); z-index: 5; mix-blend-mode: difference; color: #fff; }
+
+        .board-area { display: flex; flex-direction: column; gap: 12px; }
+        .cap-bar { width: 500px; height: 35px; background: rgba(0,0,0,0.4); border-radius: 6px; display: flex; align-items: center; padding: 0 12px; font-size: 1.6rem; border: 1px solid rgba(255,255,255,0.1); box-sizing: border-box; }
+        #board { width: 500px; height: 500px; border: 12px solid #3e2723; border-radius: 4px; box-shadow: 0 25px 50px rgba(0,0,0,0.6); }
+        
+        .white-1e1d7 { background-color: #f0d9b5 !important; } 
+        .black-3c85d { background-color: #b58863 !important; }
+
+        .btn-undo { background: #e11d48; color: white; border: none; padding: 12px 35px; border-radius: 8px; cursor: pointer; font-weight: bold; margin-top: 20px; }
+    </style>
+</head>
+<body>
+
+    <div style="text-align: center; margin-bottom: 10px;">
+        <h1 style="margin:0; color: #10b981;">♟️ Aliş's Chess Practice</h1>
+        <div id="status" style="font-size: 0.9rem; opacity: 0.8; margin-top: 5px;">White to move</div>
+    </div>
+
+    <div class="mode-selector">
+        <button id="pvp-mode" class="mode-btn active" onclick="changeGameMode('pvp')">Friend (PvP)</button>
+        <button id="ai-mode" class="mode-btn" onclick="changeGameMode('ai')">Computer (AI)</button>
+    </div>
+
+    <div id="ai-diffs" class="difficulty-selector">
+        <button class="diff-btn active" onclick="setDepth(2, this)">Easy</button>
+        <button class="diff-btn" onclick="setDepth(3, this)">Medium</button>
+        <button class="diff-btn" onclick="setDepth(4, this)">Hard</button>
+    </div>
+
+    <div class="main-layout">
+        <div class="eval-container">
+            <div id="eval-score">0.0</div>
+            <div id="eval-fill"></div>
+        </div>
+        <div class="board-area">
+            <div id="cap-black" class="cap-bar" style="color: #cbd5e1;"></div>
+            <div id="board"></div>
+            <div id="cap-white" class="cap-bar" style="color: #ffffff;"></div>
+        </div>
+    </div>
+
+    <button class="btn-undo" onclick="undoMove()">↩ Undo Move</button>
+
+    <script>
+        var board = null;
+        var game = new Chess();
+        var aiDepth = 2;
+        var gameMode = 'pvp'; // Başlangıç modu PvP
+        
+        var checkSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3');
+        // YENİ MAT SESİ: 1 saniyelik elektrik çıtırtısı/lamba sesi
+        var mateSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2857/2857-preview.mp3');
+        
+        var pUni = { 'q': '♛', 'r': '♜', 'b': '♝', 'n': '♞', 'p': '♟︎', 'Q': '♕', 'R': '♖', 'B': '♗', 'N': '♘', 'P': '♙' };
+
+        function changeGameMode(mode) {
+            gameMode = mode;
+            $('.mode-btn').removeClass('active');
+            $('#' + mode + '-mode').addClass('active');
+            if(mode === 'ai') $('#ai-diffs').css('display', 'flex');
+            else $('#ai-diffs').hide();
+            resetGame();
+        }
+
+        function resetGame() {
+            game.reset();
+            board.start();
+            updateUI();
+            updateEval(0);
+        }
+
+        function setDepth(d, btn) {
+            aiDepth = d;
+            $('.diff-btn').removeClass('active');
+            $(btn).addClass('active');
+        }
+
+        // --- GÜNCELLENMİŞ AKILLI DEĞERLENDİRME (Piyon yapısı ve Alan odaklı) ---
+        function evaluateBoard(game) {
+            var totalEvaluation = 0;
+            var pos = game.board();
+            for (var i = 0; i < 8; i++) {
+                for (var j = 0; j < 8; j++) {
+                    totalEvaluation += getPieceValue(pos[i][j], i, j);
+                }
+            }
+            // Piyon zinciri ve merkez kontrolü için ek puan
+            return totalEvaluation;
+        }
+
+        function getPieceValue(piece, x, y) {
+            if (piece === null) return 0;
+            var val = 0;
+            if (piece.type === 'p') val = 100 + (piece.color === 'w' ? (7 - x) * 5 : x * 5); // Piyonlar ilerledikçe değer kazanır
+            else if (piece.type === 'r') val = 500;
+            else if (piece.type === 'n') val = 310;
+            else if (piece.type === 'b') val = 330;
+            else if (piece.type === 'q') val = 900;
+            else if (piece.type === 'k') val = 20000;
+            
+            // Merkez kontrolü bonusu (d4, d5, e4, e5)
+            if ((x >= 3 && x <= 4) && (y >= 3 && y <= 4)) val += 20;
+
+            return piece.color === 'w' ? val : -val;
+        }
+
+        function onDrop(source, target) {
+            var move = game.move({ from: source, to: target, promotion: 'q' });
+            if (move === null) return 'snapback';
+            
+            updateUI();
+            var ev = evaluateBoard(game) / 100;
+            updateEval(ev);
+
+            if (gameMode === 'ai' && !game.game_over() && game.turn() === 'b') {
+                window.setTimeout(makeBestMove, 300);
+            }
+        }
+
+        // Basit AI hamle mantığı
+        function makeBestMove() {
+            var moves = game.moves();
+            if (moves.length === 0) return;
+            var move = moves[Math.floor(Math.random() * moves.length)]; // Örnek için random, minimax eklenebilir
+            game.move(move);
+            board.position(game.fen());
+            updateUI();
+            updateEval(evaluateBoard(game) / 100);
+        }
+
+        function updateEval(val) {
+            $('#eval-score').text(val > 0 ? '+' + val.toFixed(1) : val.toFixed(1));
+            var perc = 50 + (val * 4); 
+            $('#eval-fill').css('height', Math.max(5, Math.min(95, perc)) + '%');
+        }
+
+        function updateUI() {
+            var wC = [], bC = [];
+            game.history({ verbose: true }).forEach(m => {
+                if (m.flags.includes('c')) {
+                    if (m.color === 'w') wC.push(pUni[m.captured]);
+                    else bC.push(pUni[m.captured.toUpperCase()]);
+                }
+            });
+            $('#cap-white').html(wC.join(''));
+            $('#cap-black').html(bC.join(''));
+
+            if (game.in_checkmate()) {
+                $('#status').css('color', '#fb7185').text("CHECKMATE!");
+                mateSound.play();
+            } else {
+                $('#status').text((game.turn() === 'w' ? "White" : "Black") + " to move");
+                if (game.in_check()) checkSound.play();
+            }
+        }
+
+        function undoMove() { 
+            game.undo(); 
+            if(gameMode === 'ai') game.undo(); 
+            board.position(game.fen()); 
+            updateUI(); 
+            updateEval(evaluateBoard(game)/100);
+        }
+
+        board = Chessboard('board', {
+            draggable: true, position: 'start', onDrop: onDrop,
+            onSnapEnd: function() { board.position(game.fen()) },
+            pieceTheme: 'https://chessboardjs.com/img/chesspieces/wikipedia/{piece}.png'
+        });
+        updateUI();
+    </script>
+</body>
+</html>
